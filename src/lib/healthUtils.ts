@@ -48,6 +48,37 @@ export function toLocalDateKey(date: Date): string {
   return `${year}-${month}-${day}`;
 }
 
+/** Accept ISO, DD/MM/YYYY, or the compact DDMMYYYY format and return a local date key. */
+export function parseAppointmentDate(value: string): string | null {
+  const input = value.trim();
+  let year: number;
+  let month: number;
+  let day: number;
+
+  const iso = /^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/.exec(input);
+  const brazilian = /^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/.exec(input);
+  const compact = /^(\d{2})(\d{2})(\d{4})$/.exec(input);
+  if (iso) [, year, month, day] = iso.map(Number) as [number, number, number, number];
+  else if (brazilian) [, day, month, year] = brazilian.map(Number) as [number, number, number, number];
+  else if (compact) [, day, month, year] = compact.map(Number) as [number, number, number, number];
+  else return null;
+
+  const date = new Date(year, month - 1, day);
+  if (date.getFullYear() !== year || date.getMonth() !== month - 1 || date.getDate() !== day) return null;
+  return toLocalDateKey(date);
+}
+
+/** Normalize 1100 to 11:00 while keeping conventional HH:MM input unchanged. */
+export function normalizeAppointmentTime(value: string): string | null {
+  const input = value.trim();
+  const digits = input.replace(/\D/g, '');
+  const normalized = /^\d{4}$/.test(digits) && !input.includes(':')
+    ? `${digits.slice(0, 2)}:${digits.slice(2)}`
+    : input;
+  if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(normalized)) return null;
+  return normalized;
+}
+
 export function getRecordDateKey(
   record: Pick<HealthRecord, 'recordedAt' | 'date'>,
   referenceDate: Date = new Date()

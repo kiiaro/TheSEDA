@@ -9,7 +9,10 @@ import {
   Text,
   TextInput,
   View,
+  useWindowDimensions,
 } from 'react-native';
+import * as ImagePicker from 'expo-image-picker';
+import * as ImageManipulator from 'expo-image-manipulator';
 import {
   Camera,
   Crop,
@@ -27,6 +30,7 @@ import { FadeInItem, MotionButton as TouchableOpacity } from '../components/Moti
 import { PhotoCropModal } from '../components/PhotoCropModal';
 import { COLORS } from '../constants/theme';
 import { DarkModeTheme, UserProfile } from '../types';
+import { normalizeAppointmentTime } from '../lib/healthUtils';
 import {
   LoadedPhotoDraft,
   loadPhotoDimensionsWeb,
@@ -48,6 +52,7 @@ const PRESET_CONDITIONS = [
 ];
 
 export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm }) => {
+  const { width } = useWindowDimensions();
   const [draft, setDraft] = useState<UserProfile>({
     ...user,
     professionalInfo: {
@@ -65,7 +70,7 @@ export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm })
     },
     emergencyContact: { ...user.emergencyContact },
     conditions: [...user.conditions],
-    medications: user.medications.map((m) => ({ ...m })),
+    medications: (user.medications ?? []).map((m) => ({ ...m })),
   });
   const [saving, setSaving] = useState(false);
 
@@ -169,15 +174,20 @@ export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm })
       Alert.alert('Nome do remédio', 'Informe o nome da medicação.');
       return;
     }
+    const nextTime = normalizeAppointmentTime(medNextTime);
+    if (!nextTime) {
+      Alert.alert('Horário inválido', 'Use o formato 08:00 ou digite 0800.');
+      return;
+    }
     setDraft((current) => ({
       ...current,
       medications: [
-        ...current.medications,
+        ...(current.medications ?? []),
         {
           name,
           dosage: medDosage.trim() || 'Conforme receita',
           frequency: medFrequency.trim() || 'Uso diário',
-          nextTime: medNextTime.trim() || '08:00',
+          nextTime,
         },
       ],
     }));
@@ -195,6 +205,34 @@ export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm })
   };
 
   const handlePickPhoto = () => {
+    if (Platform.OS !== 'web') {
+      void (async () => {
+        try {
+          const selection = await ImagePicker.launchImageLibraryAsync({
+            mediaTypes: ['images'],
+            allowsEditing: true,
+            aspect: [1, 1],
+            quality: 0.85,
+          });
+          if (selection.canceled || !selection.assets[0]) return;
+          const imageContext = ImageManipulator.ImageManipulator.manipulate(selection.assets[0].uri);
+          let imageRef: Awaited<ReturnType<typeof imageContext.renderAsync>> | undefined;
+          let optimized: Awaited<ReturnType<NonNullable<typeof imageRef>['saveAsync']>>;
+          try {
+            imageRef = await imageContext.resize({ width: 512 }).renderAsync();
+            optimized = await imageRef.saveAsync({ compress: 0.72, format: ImageManipulator.SaveFormat.JPEG, base64: true });
+          } finally {
+            imageRef?.release();
+            imageContext.release();
+          }
+          if (!optimized.base64) throw new Error('Não foi possível preparar a foto selecionada.');
+          setDraft((current) => ({ ...current, avatarUrl: `data:image/jpeg;base64,${optimized.base64}` }));
+        } catch (error) {
+          Alert.alert('Foto de perfil', error instanceof Error ? error.message : 'Não foi possível abrir suas fotos.');
+        }
+      })();
+      return;
+    }
     pickRawImageWeb(
       (loaded) => setCropDraft(loaded),
       (msg) => Alert.alert('Foto de perfil', msg)
@@ -203,6 +241,10 @@ export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm })
 
   const handleRecropCurrent = async () => {
     if (!draft.avatarUrl) return;
+    if (Platform.OS !== 'web') {
+      handlePickPhoto();
+      return;
+    }
     try {
       const loaded = await loadPhotoDimensionsWeb(draft.avatarUrl);
       setCropDraft(loaded);
@@ -376,7 +418,7 @@ export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm })
             <View style={styles.photoInfo}>
               <Text style={[styles.photoTitle, { color: dm.text }]}>Foto de perfil</Text>
               <Text style={[styles.photoSub, { color: dm.sub }]}>
-                Envie uma imagem para recortar e ajustar no formato do perfil
+                Escolha uma foto da galeria e ajuste o corte quadrado
               </Text>
               <View style={styles.photoActions}>
                 <TouchableOpacity
@@ -661,9 +703,9 @@ export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm })
                   </Text>
                 </View>
 
-                {draft.medications.length > 0 ? (
+                {(draft.medications ?? []).length > 0 ? (
                   <View style={styles.medList}>
-                    {draft.medications.map((med, idx) => (
+                    {(draft.medications ?? []).map((med, idx) => (
                       <View
                         key={`${med.name}-${idx}`}
                         style={[
@@ -697,7 +739,7 @@ export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm })
 
                 <View style={[styles.newMedBox, { borderTopColor: dm.border }]}>
                   <Text style={[styles.label, { color: dm.sub }]}>Adicionar medicamento</Text>
-                  <View style={styles.twoCol}>
+                  <View style={[styles.twoCol, width < 400 && styles.twoColCompact]}>
                     <TextInput
                       value={medName}
                       onChangeText={setMedName}
@@ -705,7 +747,7 @@ export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm })
                       placeholderTextColor={dm.sub}
                       style={[
                         styles.input,
-                        { flex: 2, color: dm.text, backgroundColor: dm.inputBg, borderColor: dm.border },
+                        { flex: width < 400 ? undefined : 2, color: dm.text, backgroundColor: dm.inputBg, borderColor: dm.border },
                       ]}
                     />
                     <TextInput
@@ -715,11 +757,11 @@ export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm })
                       placeholderTextColor={dm.sub}
                       style={[
                         styles.input,
-                        { flex: 1, color: dm.text, backgroundColor: dm.inputBg, borderColor: dm.border },
+                        { flex: width < 400 ? undefined : 1, color: dm.text, backgroundColor: dm.inputBg, borderColor: dm.border },
                       ]}
                     />
                   </View>
-                  <View style={styles.twoCol}>
+                  <View style={[styles.twoCol, width < 400 && styles.twoColCompact]}>
                     <TextInput
                       value={medFrequency}
                       onChangeText={setMedFrequency}
@@ -727,17 +769,18 @@ export const EditProfileScreen: React.FC<Props> = ({ user, onSave, onBack, dm })
                       placeholderTextColor={dm.sub}
                       style={[
                         styles.input,
-                        { flex: 2, color: dm.text, backgroundColor: dm.inputBg, borderColor: dm.border },
+                        { flex: width < 400 ? undefined : 2, color: dm.text, backgroundColor: dm.inputBg, borderColor: dm.border },
                       ]}
                     />
                     <TextInput
                       value={medNextTime}
-                      onChangeText={setMedNextTime}
                       placeholder="08:00"
+                      keyboardType="numbers-and-punctuation"
+                      onChangeText={(value) => setMedNextTime(normalizeAppointmentTime(value) ?? value)}
                       placeholderTextColor={dm.sub}
                       style={[
                         styles.input,
-                        { flex: 1, color: dm.text, backgroundColor: dm.inputBg, borderColor: dm.border },
+                        { flex: width < 400 ? undefined : 1, color: dm.text, backgroundColor: dm.inputBg, borderColor: dm.border },
                       ]}
                     />
                   </View>
@@ -944,6 +987,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     gap: 8,
   },
+  twoColCompact: { flexDirection: 'column' },
   addMedBtn: {
     flexDirection: 'row',
     alignItems: 'center',

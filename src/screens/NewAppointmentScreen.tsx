@@ -20,6 +20,7 @@ import { Appointment, DarkModeTheme, Screen, UserProfile } from '../types';
 import { BackHeader } from '../components/BackHeader';
 import { FadeInItem, MotionButton as TouchableOpacity } from '../components/Motion';
 import { useInputVisibility } from '../components/useInputVisibility';
+import { normalizeAppointmentTime, parseAppointmentDate, toLocalDateKey } from '../lib/healthUtils';
 
 interface NewAppointmentScreenProps {
   onSaveAppointment: (appt: Appointment) => Promise<void>;
@@ -65,13 +66,14 @@ export const NewAppointmentScreen: React.FC<NewAppointmentScreenProps> = ({
       showError('Informe o nome do médico ou especialista.');
       return;
     }
-    const parsedDate = new Date(`${date}T00:00:00`);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Number.isNaN(parsedDate.getTime()) || parsedDate.toLocaleDateString('sv-SE') !== date || date < new Date().toLocaleDateString('sv-SE')) {
-      showError('Informe uma data válida a partir de hoje (AAAA-MM-DD).');
+    const normalizedDate = parseAppointmentDate(date);
+    if (!normalizedDate || normalizedDate < toLocalDateKey(new Date())) {
+      showError('Informe uma data válida a partir de hoje (DD/MM/AAAA, AAAA-MM-DD ou 8 números).');
       return;
     }
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) {
-      showError('Informe um horário válido (HH:MM).');
+    const normalizedTime = normalizeAppointmentTime(time);
+    if (!normalizedTime) {
+      showError('Informe um horário válido, como 11:00 ou 1100.');
       return;
     }
     if (type === 'teleconsulta' && meetingUrl.trim() && !/^https:\/\/[^\s]+$/i.test(meetingUrl.trim())) {
@@ -84,8 +86,8 @@ export const NewAppointmentScreen: React.FC<NewAppointmentScreenProps> = ({
       id: Date.now(),
       doctor: doctor.trim(),
       specialty: specialty,
-      date: date,
-      time: time,
+      date: normalizedDate,
+      time: normalizedTime,
       type: type,
       status: 'pending',
       location: type === 'presencial' ? selectedLocation.trim() : 'Teleconsulta',
@@ -357,12 +359,13 @@ export const NewAppointmentScreen: React.FC<NewAppointmentScreenProps> = ({
           </Text>
           <View style={[styles.row, width < 380 && styles.rowCompact]}>
             <View style={{ flex: 1 }}>
-              <Text style={styles.subLabel}>Data (AAAA-MM-DD)</Text>
+              <Text style={styles.subLabel}>Data (DD/MM/AAAA ou 30112026)</Text>
               <TextInput
                 value={date}
                 onChangeText={setDate}
                 onFocus={keepInputVisible}
-                placeholder="AAAA-MM-DD"
+                placeholder="DD/MM/AAAA ou 30112026"
+                keyboardType="numbers-and-punctuation"
                 placeholderTextColor={dm.sub}
                 style={[
                   styles.input,
@@ -376,12 +379,13 @@ export const NewAppointmentScreen: React.FC<NewAppointmentScreenProps> = ({
             </View>
 
             <View style={{ flex: 1 }}>
-              <Text style={styles.subLabel}>Horário (HH:MM)</Text>
+              <Text style={styles.subLabel}>Horário (HH:MM ou 1100)</Text>
               <TextInput
                 value={time}
                 onChangeText={setTime}
                 onFocus={keepInputVisible}
-                placeholder="HH:MM"
+                placeholder="11:00 ou 1100"
+                keyboardType="numbers-and-punctuation"
                 placeholderTextColor={dm.sub}
                 style={[
                   styles.input,

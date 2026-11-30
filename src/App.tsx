@@ -21,6 +21,8 @@ import { deleteItem, insertItem, loadSedaData, saveProfile, updateItem } from '.
 import { MobileShell } from './components/MobileShell';
 import { NavBar } from './components/NavBar';
 import { QuickRegisterModal } from './components/QuickRegisterModal';
+import { TheAssistant } from './components/TheAssistant';
+import { friendlyAuthError } from './lib/authErrors';
 import { ScreenEntrance } from './components/Motion';
 import { GlobalCSS } from './components/GlobalCSS';
 
@@ -217,7 +219,7 @@ export default function App() {
         if (userData?.user) await hydrate(userData.user);
       }
     } catch (err) {
-      Alert.alert('Erro ao entrar com Google', err instanceof Error ? err.message : 'Tente novamente.');
+      throw new Error(friendlyAuthError(err, 'login'));
     }
   };
 
@@ -228,23 +230,17 @@ export default function App() {
         options: { data: { name: profile.name, cpf: profile.cpf, phone: profile.phone, birthDate: profile.birthDate, userType: profile.userType } },
       });
       if (error) {
-        if (error.message?.toLowerCase().includes('rate') || error.message?.toLowerCase().includes('limit')) {
-          throw new Error('Limite de envio de e-mails do servidor atingido (Rate limit). Use o botão "Continuar com o Google" para cadastro instantâneo!');
-        }
-        throw error;
+        throw new Error(friendlyAuthError(error, 'register'));
       }
       if (data.session?.user) {
         await saveProfile(data.session.user.id, profile);
         await hydrate(data.session.user);
       } else {
-        setAuthNotice('Conta criada! Caso demore o envio do e-mail por limite da API, acesse diretamente com sua senha ou com o Google.');
+        setAuthNotice('Conta criada. Abra o link de confirmação enviado ao seu e-mail antes de entrar. Se não chegar, confira a pasta de spam. Não é necessário repetir o cadastro.');
         setScreen('login');
       }
     } catch (err: any) {
-      if (err.message?.toLowerCase().includes('rate') || err.message?.toLowerCase().includes('limit')) {
-        throw new Error('Limite de envio de e-mails atingido (Rate limit). Use "Continuar com o Google" para cadastrar e entrar imediatamente!');
-      }
-      throw err;
+      throw new Error(friendlyAuthError(err, 'register'));
     }
   };
 
@@ -499,7 +495,7 @@ export default function App() {
               onResetPassword={async (email) => {
                 const redirectTo = getWebRedirectUrl();
                 const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
-                if (error) throw error;
+                if (error) throw new Error(friendlyAuthError(error, 'reset'));
               }}
               onNavigate={(s) => setScreen(s)}
               dm={dm}
@@ -745,6 +741,15 @@ export default function App() {
             />
           )}
         </ScreenEntrance>
+
+        <TheAssistant
+          visible={screen === 'home'}
+          dm={dm}
+          onOpenSupport={() => {
+            setSupportReturnTo(screen);
+            setScreen('support');
+          }}
+        />
 
         {/* Persistent Accessible NavBar for Main Screens */}
         {showNavBar && !keyboardVisible && (

@@ -7,6 +7,7 @@ import {
   TextInput,
   View,
   Modal,
+  useWindowDimensions,
 } from 'react-native';
 import {
   MessageCircle,
@@ -16,10 +17,10 @@ import {
   UserRound,
   QrCode,
   Camera,
-  CheckCircle2,
   X,
   Copy,
 } from 'lucide-react-native';
+import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
 import QRCode from 'react-native-qrcode-svg';
 import { BackHeader } from '../components/BackHeader';
 import { FadeInItem, MotionButton as TouchableOpacity } from '../components/Motion';
@@ -57,6 +58,9 @@ export const ConnectionsScreen: React.FC<Props> = ({
   const [qrCodeValue, setQrCodeValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [showScannerModal, setShowScannerModal] = useState(false);
+  const [scanHandled, setScanHandled] = useState(false);
+  const [cameraPermission, requestCameraPermission] = useCameraPermissions();
+  const { height: windowHeight } = useWindowDimensions();
   const isProfessional = user.userType === 'Profissional';
   const peerName = (connection: ProfessionalConnection) =>
     isProfessional ? connection.patientName : connection.professionalName;
@@ -106,12 +110,19 @@ export const ConnectionsScreen: React.FC<Props> = ({
       await onAcceptInvite(code);
       setInviteCode('');
       setShowScannerModal(false);
+      setScanHandled(false);
       Alert.alert('Conexão criada com sucesso!', 'O profissional já foi vinculado à sua equipe de saúde.');
     } catch (error) {
       Alert.alert('Não foi possível conectar', error instanceof Error ? error.message : 'Confira o código e tente novamente.');
     } finally {
       setBusy(false);
     }
+  };
+
+  const handleQrScanned = (result: BarcodeScanningResult) => {
+    if (scanHandled || busy) return;
+    setScanHandled(true);
+    void acceptInvite(result.data);
   };
 
   const removeConnection = (connection: ProfessionalConnection) => {
@@ -200,7 +211,7 @@ export const ConnectionsScreen: React.FC<Props> = ({
 
             {/* QR Code Scan Button */}
             <TouchableOpacity
-              onPress={() => setShowScannerModal(true)}
+              onPress={() => { setScanHandled(false); setShowScannerModal(true); }}
               style={[styles.scanQrBtn, { backgroundColor: 'rgba(0, 182, 144, 0.12)', borderColor: '#00b690' }]}
             >
               <Camera size={20} color="#00b690" />
@@ -303,7 +314,7 @@ export const ConnectionsScreen: React.FC<Props> = ({
       {/* Interactive QR Scanner Modal for Patient */}
       <Modal visible={showScannerModal} transparent animationType="slide">
         <View style={styles.modalOverlay}>
-          <View style={[styles.scannerModalContent, { backgroundColor: dm.card }]}>
+          <View style={[styles.scannerModalContent, { backgroundColor: dm.card, paddingBottom: 24, maxHeight: Math.min(windowHeight * 0.9, 700) }]}>
             <View style={styles.scannerModalHeader}>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8 }}>
                 <Camera size={20} color="#00b690" />
@@ -320,28 +331,36 @@ export const ConnectionsScreen: React.FC<Props> = ({
               Aponte a câmera para o QR Code gerado na tela do médico.
             </Text>
 
-            {/* Viewfinder Target Box */}
-            <View style={styles.viewfinderContainer}>
-              <View style={styles.viewfinderFrame}>
-                <View style={[styles.cornerTL, { borderColor: '#00b690' }]} />
-                <View style={[styles.cornerTR, { borderColor: '#00b690' }]} />
-                <View style={[styles.cornerBL, { borderColor: '#00b690' }]} />
-                <View style={[styles.cornerBR, { borderColor: '#00b690' }]} />
-                <View style={styles.scanLaser} />
-                <QrCode size={56} color="rgba(0, 182, 144, 0.3)" />
+            {cameraPermission?.granted ? (
+              <View style={styles.cameraFrame}>
+                <CameraView
+                  style={StyleSheet.absoluteFill}
+                  facing="back"
+                  barcodeScannerSettings={{ barcodeTypes: ['qr'] }}
+                  onBarcodeScanned={scanHandled || busy ? undefined : handleQrScanned}
+                  accessibilityLabel="Câmera para ler o QR Code do profissional"
+                />
+                <View pointerEvents="none" style={styles.cameraGuide}>
+                  <View style={styles.cameraCorners} />
+                </View>
+                {busy ? <View style={styles.cameraBusy}><Text style={styles.cameraBusyText}>Conectando…</Text></View> : null}
               </View>
-            </View>
-
-            {/* Simulated 1-click Connect action for quick testing */}
-            <TouchableOpacity
-              onPress={() => acceptInvite('SEDA-8492')}
-              style={[styles.quickScanAction, { backgroundColor: '#00b690' }]}
-            >
-              <CheckCircle2 size={18} color="#FFF" />
-              <Text style={styles.quickScanActionText}>
-                Confirmar Leitura do QR Code
-              </Text>
-            </TouchableOpacity>
+            ) : (
+              <View style={styles.cameraPermissionBox}>
+                <Camera size={30} color="#00b690" />
+                <Text style={[styles.scannerDesc, { color: dm.sub, textAlign: 'center' }]}>
+                  {cameraPermission?.canAskAgain === false
+                    ? 'A câmera está bloqueada. Ative a permissão nas configurações do celular ou digite o código do profissional.'
+                    : 'Autorize a câmera para escanear o código de conexão com segurança.'}
+                </Text>
+                {cameraPermission?.canAskAgain !== false ? (
+                  <TouchableOpacity onPress={() => { void requestCameraPermission(); }} style={[styles.quickScanAction, { backgroundColor: '#00b690' }]}>
+                    <Text style={styles.quickScanActionText}>Permitir câmera</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+            )}
+            <Text style={[styles.scannerDesc, { color: dm.sub, textAlign: 'center' }]}>O QR Code será lido pela câmera e o código será validado antes de criar o vínculo.</Text>
           </View>
         </View>
       </Modal>
@@ -552,6 +571,19 @@ const styles = StyleSheet.create({
     padding: 24,
     gap: 16,
   },
+  cameraFrame: {
+    width: '100%',
+    height: 280,
+    maxHeight: 320,
+    borderRadius: 20,
+    overflow: 'hidden',
+    backgroundColor: '#0B1720',
+  },
+  cameraGuide: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center' },
+  cameraCorners: { width: 220, height: 220, borderWidth: 2, borderColor: '#FFFFFF', borderRadius: 22, opacity: 0.9 },
+  cameraBusy: { ...StyleSheet.absoluteFillObject, alignItems: 'center', justifyContent: 'center', backgroundColor: 'rgba(0,0,0,.45)' },
+  cameraBusyText: { color: '#fff', fontSize: 15, fontWeight: '800' },
+  cameraPermissionBox: { minHeight: 220, alignItems: 'center', justifyContent: 'center', gap: 14, padding: 22, borderRadius: 20, backgroundColor: 'rgba(0,182,144,0.08)' },
   scannerModalHeader: {
     flexDirection: 'row',
     alignItems: 'center',

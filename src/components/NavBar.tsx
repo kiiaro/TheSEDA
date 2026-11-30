@@ -1,4 +1,5 @@
 import React from 'react';
+import { Platform } from 'react-native';
 import { View, Text, StyleSheet } from 'react-native';
 import { MotionButton as TouchableOpacity } from './Motion';
 import {
@@ -225,8 +226,8 @@ export const NavBar: React.FC<NavBarProps> = ({
 const styles = StyleSheet.create({
   container: {
     borderTopWidth: 1,
-    paddingBottom: 10,
-    paddingTop: 6,
+    paddingBottom: Platform.OS === 'android' ? 18 : 10,
+    paddingTop: 9,
     paddingHorizontal: 8,
   },
   tabRow: {

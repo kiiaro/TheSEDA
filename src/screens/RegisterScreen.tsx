@@ -15,6 +15,7 @@ import { DarkModeTheme, UserProfile } from '../types';
 import { BackHeader } from '../components/BackHeader';
 import { FadeInItem, MotionButton as TouchableOpacity } from '../components/Motion';
 import { useInputVisibility } from '../components/useInputVisibility';
+import { friendlyAuthError } from '../lib/authErrors';
 
 interface RegisterScreenProps {
   onRegisterComplete: (email: string, password: string, profile: UserProfile) => Promise<void>;
@@ -113,13 +114,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     };
     try {
       await onRegisterComplete(email.trim().toLowerCase(), password, profile);
-    } catch (error: any) {
-      const err = error instanceof Error ? error.message : 'Não foi possível criar a conta.';
-      if (err.toLowerCase().includes('rate') || err.toLowerCase().includes('limit') || err.toLowerCase().includes('over_email')) {
-        showError('⚠️ Limite de envio de e-mails atingido no servidor Supabase. Cadastre-se em 1 clique com o botão "Continuar com o Google" acima.');
-      } else {
-        showError(err);
-      }
+    } catch (error) {
+      showError(friendlyAuthError(error, 'register'));
     } finally {
       setBusy(false);
     }
@@ -137,8 +133,8 @@ export const RegisterScreen: React.FC<RegisterScreenProps> = ({
     setErrorMessage('');
     try {
       await onLoginGoogle(userType);
-    } catch (error: any) {
-      showError(error instanceof Error ? error.message : 'Falha na autenticação Google.');
+    } catch (error) {
+      showError(friendlyAuthError(error, 'login'));
     } finally {
       setBusy(false);
     }

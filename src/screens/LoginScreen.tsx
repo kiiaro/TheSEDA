@@ -14,6 +14,7 @@ import { COLORS } from '../constants/theme';
 import { DarkModeTheme, Screen } from '../types';
 import { FadeInItem, MotionButton as TouchableOpacity } from '../components/Motion';
 import { useInputVisibility } from '../components/useInputVisibility';
+import { friendlyAuthError } from '../lib/authErrors';
 
 interface LoginScreenProps {
   onLogin: (email: string, password: string) => Promise<void>;
@@ -57,13 +58,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setMessage('');
     try {
       await onLogin(targetEmail.toLowerCase(), password);
-    } catch (error: any) {
-      const errText = error instanceof Error ? error.message : 'Não foi possível entrar.';
-      if (errText.toLowerCase().includes('rate') || errText.toLowerCase().includes('limit')) {
-        setMessage('Limite de requisições de e-mail atingido no servidor. Use "Continuar com o Google" para entrar sem limite.');
-      } else {
-        setMessage(errText);
-      }
+    } catch (error) {
+      setMessage(friendlyAuthError(error, 'login'));
     } finally {
       setBusy(false);
     }
@@ -75,8 +71,8 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setMessage('');
     try {
       await onLoginGoogle();
-    } catch (error: any) {
-      setMessage(error instanceof Error ? error.message : 'Falha na autenticação Google.');
+    } catch (error) {
+      setMessage(friendlyAuthError(error, 'login'));
     } finally {
       setBusy(false);
     }
@@ -95,14 +91,9 @@ export const LoginScreen: React.FC<LoginScreenProps> = ({
     setMessage('');
     try {
       await onResetPassword(email.trim().toLowerCase());
-      setMessage('Se este e-mail estiver cadastrado, enviamos o link. Caso demore por limite de envio, acesse via Google.');
-    } catch (error: any) {
-      const errText = error instanceof Error ? error.message : 'Não foi possível solicitar o link.';
-      if (errText.toLowerCase().includes('rate') || errText.toLowerCase().includes('limit')) {
-        setMessage('Limite de envio de e-mails atingido. Entre pelo botão "Continuar com o Google".');
-      } else {
-        setMessage(errText);
-      }
+      setMessage('Se este e-mail estiver cadastrado, enviamos o link de recuperação. Confira também a pasta de spam.');
+    } catch (error) {
+      setMessage(friendlyAuthError(error, 'reset'));
     } finally {
       setBusy(false);
     }
