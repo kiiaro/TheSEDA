@@ -2,6 +2,7 @@ export type Screen =
   | 'splash'
   | 'onboarding'
   | 'login'
+  | 'email_confirmed'
   | 'reset_password'
   | 'register'
   | 'home'

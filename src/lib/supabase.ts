@@ -831,6 +831,7 @@ export const supabase = isRealConfig
         autoRefreshToken: true,
         persistSession: true,
         detectSessionInUrl: false,
+        flowType: 'pkce',
       },
     })
   : createMockSupabaseClient();

@@ -21,6 +21,7 @@ import {
   Copy,
 } from 'lucide-react-native';
 import { CameraView, useCameraPermissions, type BarcodeScanningResult } from 'expo-camera';
+import * as Linking from 'expo-linking';
 import QRCode from 'react-native-qrcode-svg';
 import { BackHeader } from '../components/BackHeader';
 import { FadeInItem, MotionButton as TouchableOpacity } from '../components/Motion';
@@ -119,6 +120,17 @@ export const ConnectionsScreen: React.FC<Props> = ({
     }
   };
 
+  const openQrScanner = async () => {
+    setScanHandled(false);
+    setShowScannerModal(true);
+    if (cameraPermission?.granted || cameraPermission?.canAskAgain === false) return;
+    try {
+      await requestCameraPermission();
+    } catch {
+      Alert.alert('Câmera indisponível', 'Não foi possível solicitar a permissão da câmera. Você também pode digitar o código do profissional.');
+    }
+  };
+
   const handleQrScanned = (result: BarcodeScanningResult) => {
     if (scanHandled || busy) return;
     setScanHandled(true);
@@ -211,7 +223,7 @@ export const ConnectionsScreen: React.FC<Props> = ({
 
             {/* QR Code Scan Button */}
             <TouchableOpacity
-              onPress={() => { setScanHandled(false); setShowScannerModal(true); }}
+              onPress={() => { void openQrScanner(); }}
               style={[styles.scanQrBtn, { backgroundColor: 'rgba(0, 182, 144, 0.12)', borderColor: '#00b690' }]}
             >
               <Camera size={20} color="#00b690" />
@@ -357,7 +369,14 @@ export const ConnectionsScreen: React.FC<Props> = ({
                   <TouchableOpacity onPress={() => { void requestCameraPermission(); }} style={[styles.quickScanAction, { backgroundColor: '#00b690' }]}>
                     <Text style={styles.quickScanActionText}>Permitir câmera</Text>
                   </TouchableOpacity>
-                ) : null}
+                ) : (
+                  <TouchableOpacity
+                    onPress={() => { void Linking.openSettings().catch(() => Alert.alert('Configurações indisponíveis', 'Ative a câmera nas configurações do aplicativo.')); }}
+                    style={[styles.quickScanAction, { backgroundColor: '#00b690' }]}
+                  >
+                    <Text style={styles.quickScanActionText}>Abrir configurações</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             )}
             <Text style={[styles.scannerDesc, { color: dm.sub, textAlign: 'center' }]}>O QR Code será lido pela câmera e o código será validado antes de criar o vínculo.</Text>

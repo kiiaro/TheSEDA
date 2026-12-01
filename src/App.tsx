@@ -1,6 +1,7 @@
 import React, { useState, useMemo, useEffect, useCallback } from 'react';
 import { View, StyleSheet, Alert, Keyboard, Platform } from 'react-native';
 import type { User } from '@supabase/supabase-js';
+import * as Linking from 'expo-linking';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 import {
   Screen,
@@ -30,6 +31,7 @@ import { GlobalCSS } from './components/GlobalCSS';
 import { SplashScreen } from './screens/SplashScreen';
 import { OnboardingScreen } from './screens/OnboardingScreen';
 import { LoginScreen } from './screens/LoginScreen';
+import { EmailConfirmedScreen } from './screens/EmailConfirmedScreen';
 import { ResetPasswordScreen } from './screens/ResetPasswordScreen';
 import { RegisterScreen } from './screens/RegisterScreen';
 import { HomeScreen } from './screens/HomeScreen';
@@ -53,9 +55,15 @@ import { SupportScreen } from './screens/SupportScreen';
 import { FamilyDashboardScreen } from './screens/FamilyDashboardScreen';
 import { acceptPatientInvite, createPatientInvite, loadProfessionalConnections } from './lib/professional';
 
-const getWebRedirectUrl = () => {
-  if (Platform.OS !== 'web' || typeof window === 'undefined' || !window.location?.origin) return undefined;
-  return `${window.location.origin}/`;
+const getAuthReturnUrl = (flow: 'signup-confirm' | 'reset-password') => {
+  if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location?.origin) {
+    return `${window.location.origin}/?flow=${flow}`;
+  }
+  const path = flow === 'signup-confirm' ? 'auth/confirm' : 'auth/reset-password';
+  return Linking.createURL(path, {
+    scheme: 'theseda',
+    queryParams: { flow },
+  });
 };
 
 export default function App() {
@@ -64,6 +72,7 @@ export default function App() {
   const [activeTab, setActiveTab] = useState<string>('home');
   const [isSimulatorMode, setIsSimulatorMode] = useState<boolean>(false);
   const [sessionUserId, setSessionUserId] = useState<string | null>(null);
+  const [confirmedUser, setConfirmedUser] = useState<User | null>(null);
   const [authNotice, setAuthNotice] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [keyboardVisible, setKeyboardVisible] = useState(false);
@@ -135,54 +144,114 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location) {
-      const params = new URLSearchParams(window.location.search);
-      if (params.get('autostart') === '1') {
-        const rawRole = params.get('role');
-        const role: UserProfile['userType'] =
-          rawRole === 'Profissional' || rawRole === 'Familiar' || rawRole === 'Paciente'
-            ? rawRole
-            : 'Paciente';
-        const isEmpty = params.get('empty') === '1';
-        const seed = getDemoSeedData(role);
-        const profile = isEmpty ? { ...seed.profile, medications: [] } : seed.profile;
-        const seededRecords = isEmpty ? [] : seed.records;
-        const seededAppointments = isEmpty ? [] : seed.appointments;
-        const seededConnections = isEmpty ? [] : seed.connections;
-        setUser(profile);
-        setConnections(seededConnections);
-        setRecords(seededRecords);
-        setAppointments(seededAppointments);
-        setFamily(seed.family);
-        setAlerts(seed.alerts);
-        const lastPressure = seededRecords.find((r) => r.measurement !== 'glucose');
-        const lastGlucose = seededRecords.find((r) => r.measurement !== 'pressure');
-        const lastPulse = seededRecords.find((r) => r.hasHeartRate);
-        if (lastPressure) { setPressSys(lastPressure.systolic); setPressDia(lastPressure.diastolic); }
-        if (lastPulse && lastPulse.heartRate !== undefined) setHeartRate(lastPulse.heartRate);
-        if (lastGlucose) setGlucose(lastGlucose.glucose);
-        setSessionUserId(DEMO_USER_ID);
-        const requestedScreen = params.get('screen') as Screen | null;
-        const validScreens: Screen[] = [
-          'home', 'pressure', 'glucose', 'voice', 'history', 'dashboard', 'alerts',
-          'family', 'connections', 'profile', 'edit_profile', 'settings', 'emergency',
-          'appointments', 'new_appointment', 'support', 'onboarding', 'splash',
-        ];
-        const targetScreen = requestedScreen && validScreens.includes(requestedScreen) ? requestedScreen : 'home';
-        if (['home', 'history', 'alerts', 'family', 'profile', 'dashboard', 'appointments', 'connections'].includes(targetScreen)) {
-          setActiveTab(targetScreen);
-        }
-        setScreen(targetScreen);
-        return () => { active = false; };
+    let processingConfirmation = false;
+    const handleConfirmationUrl = async (url: string) => {
+      let parsed: URL;
+      try { parsed = new URL(url); } catch { return false; }
+      const flow = parsed.searchParams.get('flow');
+      if (flow !== 'signup-confirm' && flow !== 'reset-password') return false;
+
+      const code = parsed.searchParams.get('code');
+      if (!code) {
+        setAuthNotice(flow === 'signup-confirm'
+          ? (parsed.searchParams.has('error')
+            ? 'O link de confirmação expirou ou já foi usado. Solicite um novo e-mail de confirmação.'
+            : 'Este link não contém um código de confirmação válido. Solicite um novo e-mail.')
+          : 'O link de recuperação expirou ou não é válido. Solicite uma nova recuperação de senha.');
+        setScreen('login');
+        return true;
       }
-    }
-    supabase.auth.getUser().then(async ({ data, error }) => {
+      if (processingConfirmation) return true;
+      processingConfirmation = true;
+      let result: Awaited<ReturnType<typeof supabase.auth.exchangeCodeForSession>>;
+      try {
+        result = await supabase.auth.exchangeCodeForSession(code);
+      } catch {
+        if (active) {
+          setAuthNotice('Não foi possível confirmar este cadastro. Solicite um novo link e tente novamente.');
+          setScreen('login');
+        }
+        return true;
+      }
+      if (!active) return true;
+      if (Platform.OS === 'web' && typeof window !== 'undefined') {
+        window.history.replaceState({}, document.title, window.location.pathname);
+      }
+      if (result.error || !result.data.session?.user) {
+        setAuthNotice(flow === 'signup-confirm'
+          ? 'Não foi possível confirmar este cadastro. Solicite um novo link e tente novamente.'
+          : 'Não foi possível abrir a recuperação. Solicite um novo link e tente novamente.');
+        setScreen('login');
+        return true;
+      }
+      if (flow === 'reset-password') {
+        setScreen('reset_password');
+        return true;
+      }
+      setConfirmedUser(result.data.session.user);
+      setScreen('email_confirmed');
+      return true;
+    };
+    const linkSubscription = Platform.OS === 'web'
+      ? undefined
+      : Linking.addEventListener('url', ({ url }) => { void handleConfirmationUrl(url); });
+
+    const initialize = async () => {
+      const initialUrl = Platform.OS === 'web' && typeof window !== 'undefined'
+        ? window.location.href
+        : await Linking.getInitialURL();
+      if (initialUrl && await handleConfirmationUrl(initialUrl)) return;
+
+      if (Platform.OS === 'web' && typeof window !== 'undefined' && window.location) {
+        const params = new URLSearchParams(window.location.search);
+        if (params.get('autostart') === '1') {
+          const rawRole = params.get('role');
+          const role: UserProfile['userType'] =
+            rawRole === 'Profissional' || rawRole === 'Familiar' || rawRole === 'Paciente'
+              ? rawRole
+              : 'Paciente';
+          const isEmpty = params.get('empty') === '1';
+          const seed = getDemoSeedData(role);
+          const profile = isEmpty ? { ...seed.profile, medications: [] } : seed.profile;
+          const seededRecords = isEmpty ? [] : seed.records;
+          const seededAppointments = isEmpty ? [] : seed.appointments;
+          const seededConnections = isEmpty ? [] : seed.connections;
+          setUser(profile);
+          setConnections(seededConnections);
+          setRecords(seededRecords);
+          setAppointments(seededAppointments);
+          setFamily(seed.family);
+          setAlerts(seed.alerts);
+          const lastPressure = seededRecords.find((r) => r.measurement !== 'glucose');
+          const lastGlucose = seededRecords.find((r) => r.measurement !== 'pressure');
+          const lastPulse = seededRecords.find((r) => r.hasHeartRate);
+          if (lastPressure) { setPressSys(lastPressure.systolic); setPressDia(lastPressure.diastolic); }
+          if (lastPulse && lastPulse.heartRate !== undefined) setHeartRate(lastPulse.heartRate);
+          if (lastGlucose) setGlucose(lastGlucose.glucose);
+          setSessionUserId(DEMO_USER_ID);
+          const requestedScreen = params.get('screen') as Screen | null;
+          const validScreens: Screen[] = [
+            'home', 'pressure', 'glucose', 'voice', 'history', 'dashboard', 'alerts',
+            'family', 'connections', 'profile', 'edit_profile', 'settings', 'emergency',
+            'appointments', 'new_appointment', 'support', 'onboarding', 'splash',
+          ];
+          const targetScreen = requestedScreen && validScreens.includes(requestedScreen) ? requestedScreen : 'home';
+          if (['home', 'history', 'alerts', 'family', 'profile', 'dashboard', 'appointments', 'connections'].includes(targetScreen)) {
+            setActiveTab(targetScreen);
+          }
+          setScreen(targetScreen);
+          return;
+        }
+      }
+
+      const { data, error } = await supabase.auth.getUser();
       if (!active) return;
       if (error || !data.user) { setScreen('login'); return; }
       try { await hydrate(data.user); }
       catch { if (active) { setAuthNotice('Não foi possível carregar seus dados. Verifique a conexão e entre novamente.'); setScreen('login'); } }
-    });
-    return () => { active = false; };
+    };
+    void initialize();
+    return () => { active = false; linkSubscription?.remove(); };
   }, []);
 
   const handleLogin = async (email: string, password: string) => {
@@ -201,33 +270,14 @@ export default function App() {
     setScreen('login');
   };
 
-  const handleLoginGoogle = async (preferredRole?: UserProfile['userType']) => {
-    setAuthNotice('');
-    try {
-      const { data, error } = await supabase.auth.signInWithOAuth({
-        provider: 'google',
-        options: {
-          redirectTo: getWebRedirectUrl(),
-          data: preferredRole ? { userType: preferredRole } : undefined,
-        } as any,
-      });
-      if (error) throw error;
-      if (data?.session?.user) {
-        await hydrate(data.session.user);
-      } else {
-        const { data: userData } = await supabase.auth.getUser();
-        if (userData?.user) await hydrate(userData.user);
-      }
-    } catch (err) {
-      throw new Error(friendlyAuthError(err, 'login'));
-    }
-  };
-
   const handleRegister = async (email: string, password: string, profile: UserProfile) => {
     try {
       const { data, error } = await supabase.auth.signUp({
         email, password,
-        options: { data: { name: profile.name, cpf: profile.cpf, phone: profile.phone, birthDate: profile.birthDate, userType: profile.userType } },
+        options: {
+          emailRedirectTo: getAuthReturnUrl('signup-confirm'),
+          data: { name: profile.name, cpf: profile.cpf, phone: profile.phone, birthDate: profile.birthDate, userType: profile.userType },
+        },
       });
       if (error) {
         throw new Error(friendlyAuthError(error, 'register'));
@@ -241,6 +291,22 @@ export default function App() {
       }
     } catch (err: any) {
       throw new Error(friendlyAuthError(err, 'register'));
+    }
+  };
+
+  const continueAfterEmailConfirmation = async () => {
+    if (!confirmedUser) {
+      setScreen('login');
+      return;
+    }
+    try {
+      await hydrate(confirmedUser);
+      setConfirmedUser(null);
+      setAuthNotice('');
+    } catch {
+      setAuthNotice('Seu cadastro foi confirmado. Entre com seu e-mail e senha para continuar.');
+      setConfirmedUser(null);
+      setScreen('login');
     }
   };
 
@@ -490,16 +556,19 @@ export default function App() {
           {screen === 'login' && (
             <LoginScreen
               onLogin={handleLogin}
-              onLoginGoogle={handleLoginGoogle}
               notice={authNotice}
               onResetPassword={async (email) => {
-                const redirectTo = getWebRedirectUrl();
+                const redirectTo = getAuthReturnUrl('reset-password');
                 const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
                 if (error) throw new Error(friendlyAuthError(error, 'reset'));
               }}
               onNavigate={(s) => setScreen(s)}
               dm={dm}
             />
+          )}
+
+          {screen === 'email_confirmed' && (
+            <EmailConfirmedScreen onContinue={continueAfterEmailConfirmation} dm={dm} />
           )}
 
           {screen === 'reset_password' && (
@@ -509,7 +578,6 @@ export default function App() {
           {screen === 'register' && (
             <RegisterScreen
               onRegisterComplete={handleRegister}
-              onLoginGoogle={handleLoginGoogle}
               onBack={() => setScreen('login')}
               dm={dm}
             />
